@@ -172,32 +172,27 @@ pub fn run_uninstall_wizard() {
         .to_string();
     let cache_dirs: &[String] = meta::localdata().map_or(&[], |l| l.cache_dirs.as_slice());
     let has_cache_entries = !cache_dirs.is_empty();
-    // 勾选行附注与确认弹窗都从 state_files_clause() 取，不各写一遍——见该函数文档。
-    let confirm_clause = state_files_clause();
-    // 状态文件清单只在「删除用户数据」的确认弹窗里列出（见 `confirm_clause`）：
-    // 页面上再挂一整行长说明会把窗口挤满，而弹窗正是用户按下不可逆按钮前的必经一步。
-    // 本机实际生效的用户数据目录（自定义过就是自定义路径），与确认对话框、与真正删除
-    // 的目录同出一次解析。
+    // 本机实际生效的用户数据目录（自定义过就是自定义路径），与真正删除的目录
+    // 同出一次解析。移除二次确认弹窗后，状态文件清单只在弹窗里列过的那段说明
+    // 不再出现在向导上；完整清单仍由 `state_files_clause()` 提供给测试对账，
+    // 且勾选行的路径附注继续显示实际删除路径。
     let user_data_path = crate::uninstaller::cleanup::resolve_user_data_dir()
         .display()
         .to_string();
     let cache_note = format!("{} 下的 {}", local_root, cache_dirs.join("、"));
 
-    // 删除用户数据：危险勾选行（受控 on_toggle：未勾时弹应用内确认对话框，已勾时直接取消）
+    // 删除用户数据：危险勾选行（直接勾选，不再弹二次确认）。
+    //
+    // 本分支按用户要求去掉勾选时的应用内确认对话框：勾选即生效，与其它勾选行一致。
+    // 仍有三道提示兜底：`.danger()` 红色警示、下方路径/附带文件灰字附注、底部
+    // 「我已确认，继续卸载」总开关——误删的闸门由最后那道总确认承担。
     //
     // 路径**不进勾选标签**，另起一行灰字（见 `note_row`）。规则 5 要求「界面上说会删
     // 什么」，但没要求挤在同一行：完整的用户目录路径动辄四五十个字符，塞进标签必然把
     // 勾选行撑成两行，而窗口只有 480dp 宽。拆开之后每一行都短，且路径与它下面那条
     // 「还会一并删什么」的说明并排，读起来本就是同一层信息。
-    let delete_data_row = Element::checkbox(meta::s_user_data_label(), clean_roaming)
-        .danger()
-        .on_toggle(move |_ctx: &mut EventCtx| {
-            if clean_roaming.get() {
-                clean_roaming.set(false); // 已勾 → 直接取消
-            } else {
-                show_delete_confirm.set(true); // 未勾 → 弹确认，确认后才勾
-            }
-        });
+    let delete_data_row =
+        Element::checkbox(meta::s_user_data_label(), clean_roaming).danger();
 
     // ============================================================
     //  PAGE 0：确认页
@@ -493,77 +488,11 @@ pub fn run_uninstall_wizard() {
     // ============================================================
     //  根节点
     // ============================================================
-    // 删除用户数据二次确认对话框（windui 应用内模态；确认后才真正勾选）
-    let delete_dialog = {
-        Element::dialog(
-            show_delete_confirm,
-            Element::col()
-                .width(360)
-                .bg(Color::hex(theme::bg_primary()))
-                .corner(14.0)
-                .padding(22)
-                .spacing(14)
-                .child(
-                    Element::label("删除用户数据")
-                        .font_size(17.0)
-                        .fg(Color::hex(theme::text_primary()))
-                        .width_match(),
-                )
-                .child(
-                    // 路径必须取本机实际生效的数据目录，而非默认位置模板：自定义过
-                    // 数据目录的用户看到 `%APPDATA%\{id}` 会以为删的是别处，而下游
-                    // 动作是 remove_dir_all —— 提示与实际删除必须是同一个路径。
-                    Element::label(meta::s_delete_data_confirm(
-                        &crate::uninstaller::cleanup::resolve_user_data_dir().to_string_lossy(),
-                    ))
-                    .font_size(13.0)
-                    .fg(Color::hex(theme::text_secondary()))
-                    .width_match(),
-                )
-                .child(
-                    // 弹窗才是「同意」的闸口——用户按下「确定删除」前读的最后一句话。
-                    // 清单给的那段正文只说了数据目录，而勾上这个框现在还会删
-                    // %LOCALAPPDATA% 那一组；少说这一句，提示与不可逆动作之间就又有了
-                    // 第二份推导（AGENTS.md 规则 5）。文案与勾选行附注同源，不另取。
-                    Element::label(if confirm_clause.is_empty() {
-                        String::new()
-                    } else {
-                        format!("另含 {}。", confirm_clause)
-                    })
-                    .font_size(12.0)
-                    .fg(Color::hex(theme::text_muted()))
-                    .width_match()
-                    .visible_when(move || !state_files_clause().is_empty()),
-                )
-                .child(
-                    Element::row()
-                        .width_match()
-                        .spacing(10)
-                        .child(Element::leaf().weight(1.0))
-                        .child(
-                            Element::button("取消")
-                                .width(80)
-                                .height(38)
-                                .corner(8.0)
-                                .on_click(move |_ctx: &mut EventCtx| {
-                                    show_delete_confirm.set(false);
-                                }),
-                        )
-                        .child(
-                            Element::button("确定删除")
-                                .width(100)
-                                .height(38)
-                                .corner(8.0)
-                                .bg(Color::hex(theme::error()))
-                                .fg(Color::hex(0xFFFFFF))
-                                .on_click(move |_ctx: &mut EventCtx| {
-                                    clean_roaming.set(true); // 确认后才真正勾选
-                                    show_delete_confirm.set(false);
-                                }),
-                        ),
-                ),
-        )
-    };
+    // 删除用户数据的二次确认对话框已按需求移除：勾选即生效，不再弹窗。
+    // 这里保留一个由 `show_delete_confirm` 驱动的空 dialog 作为结构占位，是为了不动
+    // `window_root(content, dialog)` 的两个入参签名（安装向导与向导根测试都依赖它）。
+    // 该 signal 已无任何写入点，恒为 false，这个 dialog 永远不会显示。
+    let delete_dialog = Element::dialog(show_delete_confirm, Element::leaf());
 
     let content = Element::col().bg(Color::hex(theme::bg_primary()));
 
