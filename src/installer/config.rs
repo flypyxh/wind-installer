@@ -18,6 +18,9 @@ pub struct InstallConfig {
     pub use_custom_data_dir: bool,
     /// 自定义数据目录路径
     pub custom_data_dir: Option<PathBuf>,
+    /// 覆盖安装时保留已安装的方案数据（`data/schemas`）：为 true 时该目录整棵跳过释放。
+    /// GUI 由勾选框决定，无人值守升级由注册表中用户上次的选择决定。
+    pub keep_schemas: bool,
     /// 开始菜单文件夹名
     pub start_menu_folder: String,
     /// 发布者
@@ -46,6 +49,7 @@ impl Default for InstallConfig {
             data_dir: PathBuf::from(app_data).join(meta::app_id()),
             use_custom_data_dir: false,
             custom_data_dir: None,
+            keep_schemas: false,
             start_menu_folder: meta::start_menu_folder().to_string(),
             publisher: meta::app_publisher().to_string(),
         }
