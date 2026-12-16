@@ -111,8 +111,18 @@ fn spawn_install(
     data_dir: PathBuf,
     mode: InstallMode,
     is_fresh_install: bool,
+    keep_schemas: bool,
 ) {
-    std::thread::spawn(move || run_install_plan(tx, install_dir, data_dir, mode, is_fresh_install));
+    std::thread::spawn(move || {
+        run_install_plan(
+            tx,
+            install_dir,
+            data_dir,
+            mode,
+            is_fresh_install,
+            keep_schemas,
+        )
+    });
 }
 
 /// 同步执行安装计划（调用方负责放到后台线程）。
@@ -125,11 +135,18 @@ fn run_install_plan(
     data_dir: PathBuf,
     mode: InstallMode,
     is_fresh_install: bool,
+    keep_schemas: bool,
 ) {
     {
         let mut logger = crate::util::log::RunLogger::install();
         logger.log(&format!("安装目录: {:?}", install_dir));
         logger.log(&format!("安装模式: {:?}", mode));
+        logger.log(&format!("保留方案数据: {}", keep_schemas));
+        // 持久化用户选择：无人值守升级没有界面可问，从注册表读这个值跟随同一选项。
+        // 写失败不中止安装，只记警告。
+        if let Err(e) = crate::installer::registry::set_keep_schemas(keep_schemas) {
+            logger.log(&format!("  警告: 无法保存方案数据偏好: {}", e));
+        }
         let log_path = logger.path.to_string_lossy().to_string();
 
         let config = crate::installer::config::InstallConfig {
@@ -137,6 +154,7 @@ fn run_install_plan(
             // 数据目录始终显式传入，config 是步骤读取数据目录的唯一入口
             custom_data_dir: Some(data_dir),
             use_custom_data_dir: true,
+            keep_schemas,
             ..Default::default()
         };
 
@@ -246,6 +264,9 @@ pub fn run_install_wizard(opts: WizardOptions) {
     let show_nonempty = signal(false);
     let nonempty_msg = signal(String::new());
     let agreed = signal(false);
+    // 「覆盖安装时保留方案数据」：初值取上一次的选择（注册表），首次安装读不到 → false。
+    // quiet 模式整页置灰，用户看不到也改不了，故它照样带上这个值，跟随上次选择。
+    let keep_schemas = signal(crate::installer::registry::keep_schemas_enabled());
 
     // bool 是 Copy，可被下面的 channel 闭包直接捕获
     let quiet = opts.quiet;
@@ -332,6 +353,7 @@ pub fn run_install_wizard(opts: WizardOptions) {
                 data_dir_val,
                 mode,
                 is_fresh_install,
+                keep_schemas.get(),
             );
         }
     };
@@ -509,6 +531,21 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         .width_match()
                         .visible_when(move || install_mode.get() == 1),
                 ),
+        )
+        // 保留方案数据（仅覆盖安装 / 标准模式有意义：首装无数据可保留，便携模式不读安装目录）
+        .child(
+            Element::checkbox(
+                "覆盖安装时保留已装的方案数据（不释放 data/schemas）",
+                keep_schemas,
+            )
+            .visible_when(move || !is_fresh_install && install_mode.get() == 0),
+        )
+        .child(
+            Element::label("勾选后升级不覆盖你已有的方案与词库；新方案文件将不会被安装")
+                .font_size(11.0)
+                .fg(Color::hex(theme::text_muted()))
+                .width_match()
+                .visible_when(move || !is_fresh_install && install_mode.get() == 0),
         )
         // 用户协议
         .child(
@@ -863,7 +900,14 @@ pub fn run_install_wizard(opts: WizardOptions) {
             } else {
                 InstallMode::Standard
             };
-            run_install_plan(quiet_tx, dir, data, mode, is_fresh_install);
+            run_install_plan(
+                quiet_tx,
+                dir,
+                data,
+                mode,
+                is_fresh_install,
+                keep_schemas.get(),
+            );
         });
     }
 
