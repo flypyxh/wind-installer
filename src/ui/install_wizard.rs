@@ -891,6 +891,9 @@ pub fn run_install_wizard(opts: WizardOptions) {
             install_dir.get()
         });
         let data = expand_env_path(&data_dir.get());
+        // Signal<T> 非 Send（windui 信号限 UI 线程）：跨线程前先取值成普通 bool。
+        // quiet 模式用户看不到复选框，跟随注册表持久化的上次选择。
+        let keep_schemas_val = keep_schemas.get();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(QUIET_PREVIEW_MS));
             // 先切页再装：消息按序处理，进度页必定先于第一条进度就位
@@ -906,7 +909,7 @@ pub fn run_install_wizard(opts: WizardOptions) {
                 data,
                 mode,
                 is_fresh_install,
-                keep_schemas.get(),
+                keep_schemas_val,
             );
         });
     }
