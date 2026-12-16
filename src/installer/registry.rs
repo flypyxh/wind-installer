@@ -391,6 +391,41 @@ pub fn set_install_dir(install_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 「保留已安装的方案数据」偏好值名（`HKLM\Software\{app_id}`）。
+///
+/// 用户在安装向导勾选后写入；无人值守升级（`--quiet`，由应用内自动更新拉起）没有界面
+/// 可问，故从此处读取上一次的选择，实现「静默升级跟随同一选项」。值与 `InstallDir` /
+/// `DisplayVersion` 同键，卸载时随 `Software\{app_id}` 一并删除，无需单独记回执。
+const KEEP_SCHEMAS: &str = "KeepSchemas";
+
+/// 读取「覆盖安装时保留方案数据」偏好。
+///
+/// 读不到（首装 / 老版本升级 / 值损坏）一律视为不保留——即正常释放 `data/schemas`，
+/// 与历史行为一致。只有明确写过 "1" 才跳过方案目录。
+pub fn keep_schemas_enabled() -> bool {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let Ok(key) = hklm.open_subkey_with_flags(format!("Software\\{}", meta::app_id()), KEY_READ)
+    else {
+        return false;
+    };
+    key.get_value::<String, _>(KEEP_SCHEMAS)
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+
+/// 写入「覆盖安装时保留方案数据」偏好。
+///
+/// 写失败仅告警、不中止安装：偏好丢失最坏是下次升级不再保留方案数据，不该让一次
+/// 本来成功的安装失败。调用方（GUI）据此把警告写进日志。
+pub fn set_keep_schemas(keep: bool) -> Result<(), String> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let (key, _) = hklm
+        .create_subkey(format!("Software\\{}", meta::app_id()))
+        .map_err(|e| format!("Failed to create app key: {}", e))?;
+    key.set_value(KEEP_SCHEMAS, &(if keep { "1" } else { "0" }))
+        .map_err(|e| format!("Failed to set KeepSchemas: {}", e))
+}
+
 /// 清除安装器运行标记（连同身份一并清掉——留着身份会让读端对着一个不存在的标记做无谓解析）
 pub fn clear_installer_running() -> Result<(), String> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
