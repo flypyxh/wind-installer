@@ -158,7 +158,36 @@ impl Step<InstallCtx<'_>> for PrepareArchive {
     }
 }
 
+/// 归档条目是否位于方案数据目录 `data/schemas/` 下。
+///
+/// 归档内路径以 `/` 分隔（见 `archive::writer`），这里同时兼容 `\`，避免某条
+/// 手工打包的归档用反斜杠时漏判。`data/schemas` 目录本身（无尾随分隔符）也认，
+/// 但归档里通常只有文件条目。
+pub fn is_schemas_entry(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let p = p.trim_start_matches("./");
+    p == "data/schemas" || p.starts_with("data/schemas/")
+}
+
+/// 归档条目是否为用户私有词库（`data/schemas/` 下文件名含 `wdict` 或 `yh`）。
+///
+/// 这类文件是用户会持续编辑的自定义词库（`user.wdict.yaml` / `ejc.wdict.yaml` /
+/// `32_yh.dict.yaml` / `dualyh.dict.yaml` …），覆盖安装时**始终**不释放，
+/// 与是否勾选「保留方案数据」无关。只匹配最后一段文件名，大小写不敏感；
+/// 目录段里的 `yh`/`wdict` 不算（避免误伤同名的目录）。
+pub fn is_user_data_entry(path: &str) -> bool {
+    if !is_schemas_entry(path) {
+        return false;
+    }
+    let normalized = path.replace('\\', "/");
+    let name = normalized.rsplit('/').next().unwrap_or("");
+    let lower = name.to_ascii_lowercase();
+    lower.contains("wdict") || lower.contains("yh")
+}
+
 /// 逐文件写盘。便携模式跳过卸载器——外部程序以该文件的存在判定为安装版。
+/// 两类条目跳过：`keep_schemas` 为真时整棵 `data/schemas/`，以及始终跳过的
+/// 用户私有词库（文件名含 `wdict` / `yh`，见 [`is_user_data_entry`]）。
 pub struct ExtractFiles;
 
 impl Step<InstallCtx<'_>> for ExtractFiles {
@@ -174,6 +203,8 @@ impl Step<InstallCtx<'_>> for ExtractFiles {
             .entries()
             .iter()
             .filter(|e| ctx.mode == InstallMode::Standard || !is_uninstaller_entry(&e.path))
+            .filter(|e| !(ctx.config.keep_schemas && is_schemas_entry(&e.path)))
+            .filter(|e| !is_user_data_entry(&e.path))
             .cloned()
             .collect();
 
@@ -510,5 +541,68 @@ impl Step<InstallCtx<'_>> for PrestartApp {
     }
     fn run(&self, ctx: &mut InstallCtx, _r: &mut dyn Reporter) -> Result<(), String> {
         process::prestart_app(&ctx.config.install_dir, self.info.exe_or(meta::main_exe()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_schemas_entry, is_user_data_entry};
+
+    #[test]
+    fn schemas_entry_matches_forward_and_backslash() {
+        for p in [
+            "data/schemas",
+            "data/schemas/flypy/dual.dict.yaml",
+            "./data/schemas/flypy.schema.toml",
+            "data\\schemas\\flypy\\31_vt.dict.yaml",
+        ] {
+            assert!(is_schemas_entry(p), "应判为方案数据: {p}");
+        }
+    }
+
+    #[test]
+    fn schemas_entry_rejects_siblings_and_prefix_confusion() {
+        for p in [
+            "data/config.toml",
+            "data/schemas_extra/x",
+            "datax/schemas/x",
+            "data\\config.toml",
+            "raw/data/schemas/x",
+            "",
+        ] {
+            assert!(!is_schemas_entry(p), "不应判为方案数据: {p}");
+        }
+    }
+
+    #[test]
+    fn user_data_entry_matches_wdict_and_yh_filenames() {
+        for p in [
+            "data/schemas/flypy/user.wdict.yaml",
+            "data/schemas/flypy/ejc.wdict.yaml",
+            "data/schemas/flypy/kf.wdict.yaml",
+            "data/schemas/flypy/32_yh.dict.yaml",
+            "data/schemas/flypy/dualyh.dict.yaml",
+            "data\\schemas\\flypy\\USER.WDICT.yaml",
+            "data/schemas/pinyin/sub/yh_extra.dict.yaml",
+        ] {
+            assert!(is_user_data_entry(p), "应判为用户词库: {p}");
+        }
+    }
+
+    #[test]
+    fn user_data_entry_requires_schemas_scope_and_name_match() {
+        for p in [
+            // 文件名不含 wdict/yh
+            "data/schemas/flypy/dual.dict.yaml",
+            "data/schemas/flypy/31_vt.dict.yaml",
+            // 目录名含 yh 但文件名不含 —— 不该误伤
+            "data/schemas/yh_pack/dual.dict.yaml",
+            // 文件名匹配但不在方案目录内
+            "data/user.wdict.yaml",
+            "userdata/yh.dict.yaml",
+            "",
+        ] {
+            assert!(!is_user_data_entry(p), "不应判为用户词库: {p}");
+        }
     }
 }
