@@ -191,8 +191,7 @@ pub fn run_uninstall_wizard() {
     // 什么」，但没要求挤在同一行：完整的用户目录路径动辄四五十个字符，塞进标签必然把
     // 勾选行撑成两行，而窗口只有 480dp 宽。拆开之后每一行都短，且路径与它下面那条
     // 「还会一并删什么」的说明并排，读起来本就是同一层信息。
-    let delete_data_row =
-        Element::checkbox(meta::s_user_data_label(), clean_roaming).danger();
+    let delete_data_row = Element::checkbox(meta::s_user_data_label(), clean_roaming).danger();
 
     // ============================================================
     //  PAGE 0：确认页

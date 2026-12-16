@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windui::app::App;
 use windui::core::EventCtx;
@@ -101,6 +101,20 @@ pub struct WizardOptions {
     pub install_dir: Option<PathBuf>,
     /// 便携升级：`install_dir` 是便携目录，按便携模式原地更新（默认选便捷模式）。
     pub portable: bool,
+}
+
+/// 目标目录是否已有安装（= 覆盖安装，而非首次安装）。
+///
+/// 标准安装写注册表，按机器全局的 `DisplayVersion` 判定；便携安装不写注册表，
+/// 只能看目标目录里的 `portable_mode` 标记文件——这是便携版唯一的「已装过」凭据。
+/// 两种模式的判定必须在安装启动前按**当前选定的模式与目录**算出，统一的
+/// `detect_installed_version()` 会把便携覆盖安装误判成首装，导致用户词库被覆盖、
+/// 「保留方案数据」选项也不显示。
+fn is_overlay_install(mode: InstallMode, install_dir: &Path) -> bool {
+    match mode {
+        InstallMode::Standard => crate::installer::registry::detect_installed_version().is_some(),
+        InstallMode::Portable => install_dir.join(meta::portable_marker()).exists(),
+    }
 }
 
 /// 后台执行安装计划。向导的「立即安装」按钮与 quiet 模式共用此入口，
@@ -347,12 +361,15 @@ pub fn run_install_wizard(opts: WizardOptions) {
             } else {
                 InstallMode::Portable
             };
+            // 按当前模式与目录判定是否覆盖安装：便携模式看目标目录的 portable_mode 标记，
+            // 不能沿用页面初始化时按注册表算的 is_fresh_install（便携版不写注册表）。
+            let fresh_for_run = !is_overlay_install(mode, &install_dir_val);
             spawn_install(
                 tx.clone(),
                 install_dir_val,
                 data_dir_val,
                 mode,
-                is_fresh_install,
+                fresh_for_run,
                 keep_schemas.get(),
             );
         }
@@ -532,20 +549,45 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         .visible_when(move || install_mode.get() == 1),
                 ),
         )
-        // 保留方案数据（仅覆盖安装 / 标准模式有意义：首装无数据可保留，便携模式不读安装目录）
+        // 保留方案数据（仅覆盖安装有意义：首装无数据可保留）。标准模式按注册表、
+        // 便携模式按目标目录的 portable_mode 标记判定，两种模式覆盖安装时都显示。
         .child(
             Element::checkbox(
                 "覆盖安装时保留已装的方案数据（不释放 data/schemas）",
                 keep_schemas,
             )
-            .visible_when(move || !is_fresh_install && install_mode.get() == 0),
+            .visible_when(move || {
+                let mode = if install_mode.get() == 0 {
+                    InstallMode::Standard
+                } else {
+                    InstallMode::Portable
+                };
+                let dir = expand_env_path(&if install_mode.get() == 0 {
+                    install_dir.get()
+                } else {
+                    install_dir_portable.get()
+                });
+                is_overlay_install(mode, &dir)
+            }),
         )
         .child(
             Element::label("勾选后升级不覆盖你已有的方案与词库；新方案文件将不会被安装")
                 .font_size(11.0)
                 .fg(Color::hex(theme::text_muted()))
                 .width_match()
-                .visible_when(move || !is_fresh_install && install_mode.get() == 0),
+                .visible_when(move || {
+                    let mode = if install_mode.get() == 0 {
+                        InstallMode::Standard
+                    } else {
+                        InstallMode::Portable
+                    };
+                    let dir = expand_env_path(&if install_mode.get() == 0 {
+                        install_dir.get()
+                    } else {
+                        install_dir_portable.get()
+                    });
+                    is_overlay_install(mode, &dir)
+                }),
         )
         // 用户协议
         .child(
@@ -903,14 +945,10 @@ pub fn run_install_wizard(opts: WizardOptions) {
             } else {
                 InstallMode::Standard
             };
-            run_install_plan(
-                quiet_tx,
-                dir,
-                data,
-                mode,
-                is_fresh_install,
-                keep_schemas_val,
-            );
+            // 与 GUI 路径同一判定：便携升级按目标目录的 portable_mode 标记判，不能被
+            // 页面初始化时按注册表算的 is_fresh_install 误判成首装。
+            let fresh_for_run = !is_overlay_install(mode, &dir);
+            run_install_plan(quiet_tx, dir, data, mode, fresh_for_run, keep_schemas_val);
         });
     }
 
