@@ -169,12 +169,16 @@ pub fn is_schemas_entry(path: &str) -> bool {
     p == "data/schemas" || p.starts_with("data/schemas/")
 }
 
-/// 归档条目是否为用户私有词库（`data/schemas/` 下文件名含 `wdict` 或 `yh`）。
+/// 归档条目是否为用户私有词库（`data/schemas/` 下文件名含 `wdict` 或 `_yh`）。
 ///
 /// 这类文件是用户会持续编辑的自定义词库（`user.wdict.yaml` / `ejc.wdict.yaml` /
-/// `32_yh.dict.yaml` / `dualyh.dict.yaml` …），覆盖安装时**始终**不释放，
-/// 与是否勾选「保留方案数据」无关。只匹配最后一段文件名，大小写不敏感；
-/// 目录段里的 `yh`/`wdict` 不算（避免误伤同名的目录）。
+/// `32_yh.dict.yaml` …），覆盖安装时不释放，与是否勾选「保留方案数据」无关；
+/// 但**首次安装照常释放**（要装上包内预置词库）。是否首装由调用方结合
+/// `is_fresh_install` 判断，本函数只管「是不是这类文件」。
+///
+/// 判据只匹配最后一段文件名、大小写不敏感：`wdict` 或带前导下划线的 `_yh`。
+/// 用 `_yh` 而非裸 `yh` 是为避免误伤文件名里恰好含 yh 字母的普通词库；
+/// 目录段里的匹配不算（避免误伤同名目录）。
 pub fn is_user_data_entry(path: &str) -> bool {
     if !is_schemas_entry(path) {
         return false;
@@ -182,12 +186,13 @@ pub fn is_user_data_entry(path: &str) -> bool {
     let normalized = path.replace('\\', "/");
     let name = normalized.rsplit('/').next().unwrap_or("");
     let lower = name.to_ascii_lowercase();
-    lower.contains("wdict") || lower.contains("yh")
+    lower.contains("wdict") || lower.contains("_yh")
 }
 
 /// 逐文件写盘。便携模式跳过卸载器——外部程序以该文件的存在判定为安装版。
-/// 两类条目跳过：`keep_schemas` 为真时整棵 `data/schemas/`，以及始终跳过的
-/// 用户私有词库（文件名含 `wdict` / `yh`，见 [`is_user_data_entry`]）。
+/// 两类条目跳过：`keep_schemas` 为真时整棵 `data/schemas/`，以及覆盖安装时
+/// 跳过的用户私有词库（文件名含 `wdict` / `_yh`，见 [`is_user_data_entry`]）。
+/// 首装不跳过任何条目（要落地包内预置词库）。
 pub struct ExtractFiles;
 
 impl Step<InstallCtx<'_>> for ExtractFiles {
@@ -204,7 +209,8 @@ impl Step<InstallCtx<'_>> for ExtractFiles {
             .iter()
             .filter(|e| ctx.mode == InstallMode::Standard || !is_uninstaller_entry(&e.path))
             .filter(|e| !(ctx.config.keep_schemas && is_schemas_entry(&e.path)))
-            .filter(|e| !is_user_data_entry(&e.path))
+            // 用户私有词库仅覆盖安装时跳过；首装照常释放包内预置词库。
+            .filter(|e| !(!ctx.is_fresh_install && is_user_data_entry(&e.path)))
             .cloned()
             .collect();
 
@@ -575,17 +581,28 @@ mod tests {
     }
 
     #[test]
-    fn user_data_entry_matches_wdict_and_yh_filenames() {
+    fn user_data_entry_matches_wdict_and_underscore_yh_filenames() {
         for p in [
             "data/schemas/flypy/user.wdict.yaml",
             "data/schemas/flypy/ejc.wdict.yaml",
             "data/schemas/flypy/kf.wdict.yaml",
             "data/schemas/flypy/32_yh.dict.yaml",
-            "data/schemas/flypy/dualyh.dict.yaml",
             "data\\schemas\\flypy\\USER.WDICT.yaml",
             "data/schemas/pinyin/sub/yh_extra.dict.yaml",
         ] {
             assert!(is_user_data_entry(p), "应判为用户词库: {p}");
+        }
+    }
+
+    #[test]
+    fn user_data_entry_requires_underscore_before_yh() {
+        // 裸 yh 不再命中（避免误伤 ordinary_yh 之类普通词库）；须是 _yh。
+        for p in [
+            "data/schemas/flypy/dualyh.dict.yaml",
+            "data/schemas/flypy/yh.dict.yaml",
+            "data/schemas/flypy/xyh.dict.yaml",
+        ] {
+            assert!(!is_user_data_entry(p), "裸 yh 不该命中: {p}");
         }
     }
 
