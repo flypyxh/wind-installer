@@ -154,6 +154,8 @@ fn run_install(args: Args) {
 
     if args.silent {
         let mut config = installer::config::InstallConfig::default();
+        // 完全无界面，无从询问：跟随用户在向导里勾选并持久化的选择。
+        config.keep_schemas = installer::registry::keep_schemas_enabled();
         if let Some(dir) = args.dir {
             config.install_dir = dir;
         }
