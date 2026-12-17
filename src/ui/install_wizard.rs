@@ -549,33 +549,14 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         .visible_when(move || install_mode.get() == 1),
                 ),
         )
-        // 保留方案数据（仅覆盖安装有意义：首装无数据可保留）。标准模式按注册表、
-        // 便携模式按目标目录的 portable_mode 标记判定，两种模式覆盖安装时都显示。
+        // 保留方案数据（仅覆盖安装有意义）。控件常驻，避免确认覆盖前后布局跳动把
+        // 「立即安装」挤出窗口；首装时置灰不可选，确认是覆盖安装后再放开。
+        // 标准模式按注册表、便携模式按目标目录的 portable_mode 标记判定。
         .child(
-            Element::checkbox(
-                "覆盖安装时保留已装的方案数据（不释放 data/schemas）",
-                keep_schemas,
-            )
-            .visible_when(move || {
-                let mode = if install_mode.get() == 0 {
-                    InstallMode::Standard
-                } else {
-                    InstallMode::Portable
-                };
-                let dir = expand_env_path(&if install_mode.get() == 0 {
-                    install_dir.get()
-                } else {
-                    install_dir_portable.get()
-                });
-                is_overlay_install(mode, &dir)
-            }),
-        )
-        .child(
-            Element::label("勾选后升级不覆盖你已有的方案与词库；新方案文件将不会被安装")
-                .font_size(11.0)
-                .fg(Color::hex(theme::text_muted()))
+            Element::col()
                 .width_match()
-                .visible_when(move || {
+                .spacing(3)
+                .enabled_when(move || {
                     let mode = if install_mode.get() == 0 {
                         InstallMode::Standard
                     } else {
@@ -587,7 +568,19 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         install_dir_portable.get()
                     });
                     is_overlay_install(mode, &dir)
-                }),
+                })
+                .child(Element::checkbox(
+                    "不释放方案数据（data/schemas）",
+                    keep_schemas,
+                ))
+                .child(
+                    Element::label(
+                        "覆盖安装时勾选：升级不覆盖你已有的方案与词库；新方案文件将不会被安装",
+                    )
+                    .font_size(11.0)
+                    .fg(Color::hex(theme::text_muted()))
+                    .width_match(),
+                ),
         )
         // 用户协议
         .child(
