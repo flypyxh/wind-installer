@@ -278,9 +278,10 @@ pub fn run_install_wizard(opts: WizardOptions) {
     let show_nonempty = signal(false);
     let nonempty_msg = signal(String::new());
     let agreed = signal(false);
-    // 「覆盖安装时保留方案数据」：初值取上一次的选择（注册表），首次安装读不到 → false。
-    // quiet 模式整页置灰，用户看不到也改不了，故它照样带上这个值，跟随上次选择。
-    let keep_schemas = signal(crate::installer::registry::keep_schemas_enabled());
+    // 「不释放方案数据」默认不勾选；仅覆盖安装时才可勾选（见下方 enabled_when）。
+    // quiet 模式整页置灰、用户看不到复选框，另行读取注册表里持久化的上次选择，
+    // 避免自动升级时误释放用户方案数据。
+    let keep_schemas = signal(false);
 
     // bool 是 Copy，可被下面的 channel 闭包直接捕获
     let quiet = opts.quiet;
@@ -549,14 +550,12 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         .visible_when(move || install_mode.get() == 1),
                 ),
         )
-        // 保留方案数据（仅覆盖安装有意义）。控件常驻，避免确认覆盖前后布局跳动把
-        // 「立即安装」挤出窗口；首装时置灰不可选，确认是覆盖安装后再放开。
+        // 不释放方案数据：控件常驻，避免确认覆盖前后布局跳动把「立即安装」挤出窗口；
+        // 默认不勾选，首装时置灰不可选，确认是覆盖安装后才放开勾选。
         // 标准模式按注册表、便携模式按目标目录的 portable_mode 标记判定。
         .child(
-            Element::col()
-                .width_match()
-                .spacing(3)
-                .enabled_when(move || {
+            Element::checkbox("不释放方案数据（data/schemas）", keep_schemas).enabled_when(
+                move || {
                     let mode = if install_mode.get() == 0 {
                         InstallMode::Standard
                     } else {
@@ -568,19 +567,8 @@ pub fn run_install_wizard(opts: WizardOptions) {
                         install_dir_portable.get()
                     });
                     is_overlay_install(mode, &dir)
-                })
-                .child(Element::checkbox(
-                    "不释放方案数据（data/schemas）",
-                    keep_schemas,
-                ))
-                .child(
-                    Element::label(
-                        "覆盖安装时勾选：升级不覆盖你已有的方案与词库；新方案文件将不会被安装",
-                    )
-                    .font_size(11.0)
-                    .fg(Color::hex(theme::text_muted()))
-                    .width_match(),
-                ),
+                },
+            ),
         )
         // 用户协议
         .child(
@@ -642,6 +630,8 @@ pub fn run_install_wizard(opts: WizardOptions) {
                     begin_install();
                 }),
         )
+        // 按钮下方留一段窗体背景，避免蓝色按钮贴到窗口底边
+        .child(Element::leaf().height(20))
         .child(Element::leaf().weight(1.0));
 
     // ============================================================
@@ -927,8 +917,9 @@ pub fn run_install_wizard(opts: WizardOptions) {
         });
         let data = expand_env_path(&data_dir.get());
         // Signal<T> 非 Send（windui 信号限 UI 线程）：跨线程前先取值成普通 bool。
-        // quiet 模式用户看不到复选框，跟随注册表持久化的上次选择。
-        let keep_schemas_val = keep_schemas.get();
+        // quiet 模式用户看不到复选框，跟随注册表持久化的上次选择
+        // （复选框默认不勾选，不能拿它的当前值当 quiet 的选择）。
+        let keep_schemas_val = crate::installer::registry::keep_schemas_enabled();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(QUIET_PREVIEW_MS));
             // 先切页再装：消息按序处理，进度页必定先于第一条进度就位
